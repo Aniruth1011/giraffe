@@ -336,8 +336,8 @@ def timeout_origin(run: _Run, spec):
                 and run.config.effective_check(check)["request_timeout_seconds"] == timeout):
             return "check", check, None
         return "run", None, None
-    if spec.scenario in {"initial", states.SETUP_PROBE_READINESS, "warm"}:
-        if spec.scenario in {"initial", states.SETUP_PROBE_READINESS} and "access" in run.config.checks:
+    if spec.scenario in {"initial", states.SETUP_PROBE_READINESS, states.SETUP_PROBE_COLD_START, "warm"}:
+        if spec.scenario in {"initial", states.SETUP_PROBE_READINESS, states.SETUP_PROBE_COLD_START} and "access" in run.config.checks:
             candidates = ["access"]
         else:
             candidates = [name for name in ("serving", "first_output") if name in run.config.checks]
@@ -413,7 +413,7 @@ async def request(
     check_ids = run._request_check_ids(spec)
     spec = spec.model_copy(update={"check_ids": check_ids})
     gateway_probe = run._is_gateway_probe(spec)
-    readiness = spec.scenario == states.SETUP_PROBE_READINESS or (
+    readiness = spec.scenario in {states.SETUP_PROBE_READINESS, states.SETUP_PROBE_COLD_START} or (
         spec.scenario == "initial" and run.config.restart_target == target.name)
     evidence_probe = spec.scenario == states.SETUP_PROBE_PERFORMANCE_EVIDENCE or spec.identity is not None
     slot_deadline = min(run.deadline, deadline_override if deadline_override is not None else run.deadline)

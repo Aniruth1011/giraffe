@@ -983,7 +983,8 @@ Only `measured` and `estimated` carry a value; every other state has a null valu
 
 `REQUEST_BUDGET_EXEMPTIONS` declares `preflight` and `restart_readiness`: sent
 inference traffic that does not charge the request limit.
-`SETUP_PROBE_SCENARIOS` declares `readiness` and `performance_evidence_probe`:
+`SETUP_PROBE_SCENARIOS` declares `readiness`, `cold_start` and
+`performance_evidence_probe`:
 setup records excluded from saved measurement observations. Exemption follows the
 explicit `budget_exemption` argument, not its scenario name. Both declared
 vocabularies are included in the `states` block from `giraffe describe` and

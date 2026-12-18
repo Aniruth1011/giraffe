@@ -548,6 +548,37 @@ then one inference verifies readiness. Poll observations and the inference probe
 are recorded separately and consume neither the shared request budget nor the
 error allowance.
 
+Set `cold_start` to make an operator-selected prompt that inference. Health
+polls may run first, but no built-in inference, warm-up request or compatibility
+probe runs before the selected prompt. The prompt inherits the run's
+`request_options`, streaming mode, output cap and request timeout; fields in the
+prompt override matching request options, the output cap and timeout. For
+example:
+
+```yaml
+cold_start:
+  max_attempts: 2
+  prompt:
+    fixture_id: first-user-question
+    messages:
+      - role: user
+        content: Explain why the sky appears blue in two sentences.
+    max_tokens: 96
+    request_timeout_seconds: 120
+    options:
+      temperature: 0
+```
+
+`cold_start` takes effect only with an explicit cold-start command and restart
+target. The report's target restart observation identifies the fixture and records every inference attempt with its
+request ID, outcome, HTTP status, time to first visible answer and completion
+time. Attempt one has `retry: false`; subsequent attempts have `retry: true`.
+The existing `readiness_ms` remains the overall time from starting the restart
+hook until readiness succeeds or the readiness budget ends. If every attempt
+fails or times out, restart readiness is blocked and the attempts remain in the
+report. Giraffe only reports model residency from observed evidence; selecting
+a cold-start prompt does not by itself claim that the model was unloaded.
+
 ## Streaming generation pace
 
 Generation pace is a client-observed estimate using output token counts at the

@@ -24,6 +24,7 @@ _SCENARIOS = {
     "scale_down_followup": ("Traffic during and after removal", "scale_down"),
     "initial": ("First request", "access"),
     "readiness": ("Readiness", "access"),
+    "cold_start": ("Selected cold-start prompt", "access"),
     "warm": ("Warm-up", "serving"),
     "short": ("Short requests", "serving"),
     "long": ("Long requests", "serving"),

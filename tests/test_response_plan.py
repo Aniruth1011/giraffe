@@ -150,6 +150,88 @@ def test_successful_restart_substitutes_a_budget_exempt_readiness_request(monkey
     assert report.observations["request_counts"]["budget_exempt_by_reason"] == {"restart_readiness": 1}
 
 
+def test_selected_cold_start_prompt_is_first_inference_and_records_its_timing(monkeypatch, sent):
+    async def complete_hook(run, target):
+        run.observations[target.name]["restart"] = {
+            "status": states.RESTART_HOOK_COMPLETED, "started_monotonic": clock.monotonic()}
+        return True
+
+    monkeypatch.setattr(runner, "_restart", complete_hook)
+    config = configured(
+        targets=[TARGET | {"restart_command": ["true"]}], restart_target="one",
+        request_options={"temperature": .5, "top_p": .9},
+        cold_start={"prompt": {
+            "fixture_id": "operator-question",
+            "messages": [{"role": "system", "content": "Be concise."},
+                         {"role": "user", "content": "Why is the sky blue?"}],
+            "max_tokens": 48, "request_timeout_seconds": 11,
+            "options": {"temperature": 0},
+        }},
+    )
+    report = run(monkeypatch, config)
+
+    first = sent[0][1]
+    assert first.scenario == states.SETUP_PROBE_COLD_START
+    assert first.fixture_id == "operator-question"
+    assert first.messages == [{"role": "system", "content": "Be concise."},
+                              {"role": "user", "content": "Why is the sky blue?"}]
+    assert first.options == {"temperature": 0, "top_p": .9, "stream_options": {"include_usage": True}}
+    assert first.max_tokens == 48 and first.request_timeout_seconds == 11
+    assert all(spec.scenario != states.SETUP_PROBE_READINESS for _, spec in sent)
+
+    restart = report.observations["targets"]["one"]["restart"]
+    assert restart["status"] == states.RESTART_READY
+    assert restart["selected_prompt"] == {"fixture_id": "operator-question", "max_attempts": 1}
+    assert restart["inference_attempts"] == [{
+        "attempt": 1, "retry": False, "request_id": report.requests[0].id,
+        "status": "ok", "http_status": 200, "first_answer_ms": 2,
+        "completion_ms": report.requests[0].elapsed_ms,
+    }]
+    assert restart["readiness_ms"] >= restart["inference_attempts"][0]["completion_ms"]
+    assert report.requests[0].workload == {
+        "request_source": "cold_start", "attempt": 1, "retry": False}
+    assert report.observations["request_counts"]["budget_exempt_by_reason"] == {"restart_readiness": 1}
+
+
+def test_failed_selected_prompt_is_retained_and_second_attempt_is_a_retry(monkeypatch, sent):
+    async def complete_hook(run, target):
+        run.observations[target.name]["restart"] = {
+            "status": states.RESTART_HOOK_COMPLETED, "started_monotonic": clock.monotonic()}
+        return True
+
+    class RetryClient(runner.LLMClient):
+        async def execute(self, spec, **kwargs):
+            record = await super().execute(spec, **kwargs)
+            if spec.scenario == states.SETUP_PROBE_COLD_START and spec.workload["attempt"] == 1:
+                return record.model_copy(update={
+                    "status": states.REQUEST_FAILED, "http_status": 503, "valid": False,
+                    "first_output_ms": None, "output": "", "output_chars": 0, "output_tokens": 0,
+                    "error": "HTTP 503",
+                })
+            return record
+
+    monkeypatch.setattr(runner, "_restart", complete_hook)
+    monkeypatch.setattr(runner, "LLMClient", RetryClient)
+    config = configured(
+        targets=[TARGET | {"restart_command": ["true"]}], restart_target="one",
+        cold_start={"max_attempts": 2, "prompt": {
+            "fixture_id": "operator-question", "messages": [{"role": "user", "content": "Hello"}],
+        }},
+    )
+    report = run(monkeypatch, config)
+
+    attempts = report.observations["targets"]["one"]["restart"]["inference_attempts"]
+    assert [(item["attempt"], item["retry"], item["status"], item["http_status"])
+            for item in attempts] == [(1, False, "failed", 503), (2, True, "ok", 200)]
+    cold = [record for record in report.requests if record.scenario == states.SETUP_PROBE_COLD_START]
+    assert [record.workload for record in cold] == [
+        {"request_source": "cold_start", "attempt": 1, "retry": False},
+        {"request_source": "cold_start", "attempt": 2, "retry": True},
+    ]
+    assert report.observations["targets"]["one"]["restart"]["status"] == states.RESTART_READY
+    assert report.observations["request_counts"]["budget_exempt_by_reason"] == {"restart_readiness": 2}
+
+
 def test_first_answer_limit_changes_verdict_without_changing_work(monkeypatch, sent):
     reports, calls = [], []
     for limit in (3, 1):

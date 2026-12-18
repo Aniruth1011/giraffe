@@ -1,0 +1,19 @@
+config_version: 2
+targets:
+  - name: local
+    url: http://127.0.0.1:8000/v1
+    model: replace-with-served-model-id
+    restart_command: [systemctl, restart, replace-with-service-name]
+
+# Run with: giraffe cold-start --restart=local --config examples/cold-start.yaml
+cold_start:
+  max_attempts: 2
+  prompt:
+    fixture_id: first-user-question
+    messages:
+      - role: user
+        content: Explain why the sky appears blue in two sentences.
+    max_tokens: 96
+    request_timeout_seconds: 120
+    options:
+      temperature: 0

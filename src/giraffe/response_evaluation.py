@@ -60,7 +60,8 @@ def ordinary_check_records(ordinary: list[RequestRecord], check_id: str) -> list
 
 
 def initial_records(ordinary: list[RequestRecord]) -> list[RequestRecord]:
-    return [r for r in ordinary if r.scenario in {"initial", states.SETUP_PROBE_READINESS}]
+    return [r for r in ordinary
+            if r.scenario in {"initial", states.SETUP_PROBE_READINESS, states.SETUP_PROBE_COLD_START}]
 
 
 def evaluate_access(records: list[RequestRecord], *, url: str, stats: dict) -> tuple[str, str, dict, list[Reason]]:

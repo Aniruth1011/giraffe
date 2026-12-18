@@ -37,7 +37,8 @@ def server_error_lines(report: RunReport) -> dict[str, dict]:
                 or record.intentional or record.error_code == rc.INTENTIONAL_CANCELLATION
                 or record.scenario in _PROBE_SCENARIOS):
             continue
-        is_blocked_readiness = record.scenario == states.SETUP_PROBE_READINESS and record.target in blocked_restarts
+        is_blocked_readiness = (record.scenario in {states.SETUP_PROBE_READINESS, states.SETUP_PROBE_COLD_START}
+                                and record.target in blocked_restarts)
         if record.id in evidence_by_target.get(record.target, ()) or is_blocked_readiness:
             counts = groups.setdefault(record.target, {})
             key = (record.http_status, record.server_message)

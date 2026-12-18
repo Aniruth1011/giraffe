@@ -2547,7 +2547,9 @@ def _request_traffic_comparison(report, baseline, config, old_config, target):
            for cfg in (config, old_config)):
         raise ValueError("Unknown inference proxy")
     if (config["proxy"] != old_config["proxy"]
-            or (config.get("restart_target") == target) != (old_config.get("restart_target") == target)):
+            or (config.get("restart_target") == target) != (old_config.get("restart_target") == target)
+            or (config.get("restart_target") == target
+                and config.get("cold_start") != old_config.get("cold_start"))):
         return None
     routing, probes, times, unknown_from = _request_endpoint_history(report, config, target)
     old_routing, old_probes, old_times, old_unknown = _request_endpoint_history(baseline, old_config, target)

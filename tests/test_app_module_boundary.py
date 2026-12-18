@@ -45,6 +45,39 @@ def _node(script: str) -> subprocess.CompletedProcess:
     return subprocess.run([node, "--input-type=module", "-"], input=script, capture_output=True, text=True, timeout=60)
 
 
+@pytest.mark.realtime(reason="renders the cold-start report section in a Node subprocess")
+def test_cold_start_attempts_are_visible_in_the_html_report():
+    module = (STATIC / "run-view.mjs").as_uri()
+    script = f"""
+import assert from 'node:assert/strict';
+import {{createRunView,createRunViewState}} from {json.dumps(module)};
+const report={{
+  manifest:{{config:{{targets:[{{name:'local',model:'m'}}]}}}},requests:[],
+  observations:{{targets:{{local:{{
+    restart:{{status:'ready',readiness_ms:1250,selected_prompt:{{fixture_id:'operator-question',max_attempts:2}},
+      inference_attempts:[
+        {{attempt:1,retry:false,request_id:'first-id',status:'timeout',http_status:null,first_answer_ms:null,completion_ms:1000}},
+        {{attempt:2,retry:true,request_id:'retry-id',status:'ok',http_status:200,first_answer_ms:80,completion_ms:140}}]}},
+    deployment:null,deployment_history:[],serving_telemetry:null
+  }}}}}}
+}};
+const document={{querySelector:()=>null,querySelectorAll:()=>[]}};
+const view=createRunView({{source:{{detail:{{state:'completed',report}}}},env:{{document}},data:{{}},
+  actions:{{download:()=>null}},view:createRunViewState()}});
+const html=view.renderDeployment(report);
+assert.match(html,/Selected cold-start prompt/);
+assert.match(html,/operator-question/);
+assert.match(html,/first attempt/);
+assert.match(html,/retry/);
+assert.match(html,/80 ms/);
+assert.match(html,/140 ms/);
+assert.match(html,/1,250 ms/);
+assert.match(html,/data-request="retry-id"/);
+"""
+    result = _node(script)
+    assert result.returncode == 0, result.stderr
+
+
 @pytest.mark.realtime(reason="runs the UI modules in a Node subprocess")
 def test_a_name_app_js_does_not_import_is_a_reference_error_under_the_test_loader():
     source = (STATIC / "app.js").read_text()

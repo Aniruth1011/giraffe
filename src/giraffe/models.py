@@ -1593,6 +1593,35 @@ class RequestPack(Model):
         return self
 
 
+class ColdStartPrompt(Model):
+    """Operator-selected inference used to establish readiness after a restart."""
+
+    fixture_id: str = Field(min_length=1)
+    messages: list[RequestPackMessage] = Field(min_length=1)
+    max_tokens: int | None = Field(default=None, ge=1)
+    request_timeout_seconds: float | None = Field(default=None, gt=0)
+    options: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_prompt(self):
+        if not self.fixture_id.strip():
+            raise ValueError("fixture_id must contain text")
+        validate_pack_options(self.options)
+        try:
+            encoded = json.dumps(self.model_dump(), ensure_ascii=False, allow_nan=False).encode("utf-8")
+        except (ValueError, TypeError, UnicodeError, RecursionError) as error:
+            raise ValueError("cold-start prompt must contain finite JSON values") from error
+        if len(encoded) > MAX_REQUEST_PACK_BYTES:
+            raise ValueError("cold-start prompt exceeds 1 MiB")
+        return self
+
+
+class ColdStart(Model):
+    prompt: ColdStartPrompt
+    max_attempts: StrictInt = Field(default=1, ge=1, le=5,
+        description="Maximum inference attempts within the restart readiness timeout; attempts after the first are reported as retries.")
+
+
 class JudgeEndpoint(Model):
     """Shared endpoint draft; execution additionally requires all identity fields."""
 
@@ -1907,6 +1936,8 @@ class RunConfig(Model):
     ca_bundle: str | None = None
     proxy: str | None = None
     restart_target: str | None = None
+    cold_start: ColdStart | None = Field(default=None,
+        description="Use an operator-selected prompt as the first inference after an explicit restart.")
     limits: Limits = Field(default_factory=Limits)
     test_options: dict[str, CheckOptions] = Field(default_factory=dict)
 
@@ -1977,6 +2008,10 @@ class RunConfig(Model):
                 for index, item in enumerate(items):
                     options = item.get("options") if isinstance(item, dict) else getattr(item, "options", None)
                     visit(options, f"{group}.{field}.{index}.options")
+        cold_start = value.get("cold_start")
+        prompt = cold_start.get("prompt") if isinstance(cold_start, dict) else None
+        if isinstance(prompt, dict):
+            visit(prompt.get("options"), "cold_start.prompt.options")
         return value
 
     @model_validator(mode="after")

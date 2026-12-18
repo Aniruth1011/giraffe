@@ -286,8 +286,42 @@ def _spec(spec: RequestSpec, scenario: str, checks: list[str] = ()) -> RequestSp
     return spec.model_copy(update={"scenario": scenario, "check_ids": ids})
 
 
+def _cold_start_spec(config: RunConfig, attempt: int) -> RequestSpec:
+    selected = config.cold_start.prompt
+    options = config.request_options | selected.options
+    if config.stream:
+        options.setdefault("stream_options", {"include_usage": True})
+    messages = [message.model_dump() for message in selected.messages]
+    return RequestSpec(
+        fixture_id=selected.fixture_id,
+        scenario=states.SETUP_PROBE_COLD_START,
+        check_ids=[],
+        messages=messages,
+        scorer="none",
+        max_tokens=selected.max_tokens or config.max_output_tokens,
+        stream=config.stream,
+        options=options,
+        request_timeout_seconds=selected.request_timeout_seconds or config.request_timeout_seconds,
+        deadline_source="run",
+        input_chars=sum(len(message.content) for message in selected.messages),
+        workload={"request_source": "cold_start", "attempt": attempt, "retry": attempt > 1},
+    )
+
+
+def _cold_start_attempt(record: RequestRecord | None, attempt: int) -> dict:
+    result = {"attempt": attempt, "retry": attempt > 1, "request_id": None,
+              "status": "not_dispatched", "http_status": None,
+              "first_answer_ms": None, "completion_ms": None}
+    if record is not None:
+        result.update(request_id=record.id, status=request_outcome(record),
+                      http_status=record.http_status, first_answer_ms=record.first_output_ms,
+                      completion_ms=record.elapsed_ms)
+    return result
+
+
 def _scenario_checks(spec):
-    if spec.scenario in {"initial", states.SETUP_PROBE_READINESS, "warm", "generation"}:
+    if spec.scenario in {"initial", states.SETUP_PROBE_READINESS, states.SETUP_PROBE_COLD_START,
+                          "warm", "generation"}:
         return spec.check_ids
     return [name for name in spec.check_ids if name not in {"access", "serving", "first_output", "generation"}]
 
@@ -1132,6 +1166,12 @@ async def _target(run: _Run, target: Target, fixtures: dict, *, defer_attributio
                     restart["health_polls"] = []
                     ended = "time"  # which exit ended readiness: time, stop, or the probe's record
                     record = None
+                    selected = config.cold_start
+                    attempt = 0
+                    if selected:
+                        restart["selected_prompt"] = {"fixture_id": selected.prompt.fixture_id,
+                                                      "max_attempts": selected.max_attempts}
+                        restart["inference_attempts"] = []
                     while clock.monotonic() < ready_deadline:
                         if run.stop_reason(target.name):
                             ended = "stop"
@@ -1144,14 +1184,27 @@ async def _target(run: _Run, target: Target, fixtures: dict, *, defer_attributio
                         restart["health_polls"].append({"elapsed_seconds": clock.monotonic()-run.start,
                                                         "ready": ready})
                         if ready:
-                            spec = response_specs(config, initial_batch)[0]
-                            probe = _spec(spec, states.SETUP_PROBE_READINESS).model_copy(update={"check_ids": []})
+                            attempt += 1
+                            if selected:
+                                probe = _cold_start_spec(config, attempt)
+                            else:
+                                spec = response_specs(config, initial_batch)[0]
+                                probe = _spec(spec, states.SETUP_PROBE_READINESS).model_copy(update={"check_ids": []})
                             record = await run.request(target, client, probe, deadline_override=ready_deadline,
                                                        budget_exemption=states.REQUEST_BUDGET_EXEMPTION_RESTART_READINESS)
+                            if selected:
+                                restart["inference_attempts"].append(_cold_start_attempt(record, attempt))
                             if record and request_outcome(record) == "ok":
                                 record.check_ids = [name for name in ("access", "serving", "first_output")
                                                     if name in enabled]
                                 initial = [record]
+                                ended = "probe"
+                                break
+                            if selected and attempt < selected.max_attempts:
+                                ended = "retry"
+                                await asyncio.sleep(min(backoff, max(0, ready_deadline-clock.monotonic())))
+                                backoff = min(5, backoff * 2)
+                                continue
                             ended = "probe"
                             break
                         await asyncio.sleep(min(backoff, max(0, ready_deadline-clock.monotonic())))

@@ -1274,8 +1274,13 @@ def _count_state(config: RunConfig | ConfigDraft, *,
             "One generated request checks the connection. Time to first text uses this same request.",
             title=CHECK_NAMES["access"])
     if config.restart_target:
+        prompt = config.cold_start
+        detail = (f"GET readiness polls for {config.restart_target}, then the selected prompt as the first inference; "
+                  f"up to {prompt.max_attempts} attempt{'s' if prompt.max_attempts != 1 else ''} outside the request budget."
+                  if prompt else
+                  f"GET readiness polls for {config.restart_target}, then one inference probe outside the request budget.")
         add("restart_readiness", None,
-            f"GET readiness polls for {config.restart_target}, then one inference probe outside the request budget.",
+            detail,
             kind="bounded", title="Restart readiness")
     if warm_batch := response.get("warm"):
         add("warm", warm_batch.count, "Repeated connection requests reused to compare response timing and mixed-length requests.",
